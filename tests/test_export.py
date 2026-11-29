@@ -1141,6 +1141,11 @@ def test_behaviour_sums_the_events_of_each_completed_assignment(
         ("mode", {"mode": "sync"}),
         ("back", {}),
         ("zoom", {"zoom": 2}),
+        # the slices of a click count as one picture each, in the mode "free"
+        ("centre", {"panel": "coronal", "slices": [3, 4, 5]}),
+        ("frames", {"mode": "free", "visits": [[[3, 4, 5], 300], [[3, 4, 6], 10]]}),
+        ("centre", {"panel": "axial", "slices": [3, 4, 5]}),
+        ("frames", {"mode": "free", "visits": [[[3, 4, 5], 40], [[3, 4], 1], [3, 9]]}),
         ("something new", {"visits": [[7, 1]]}),
         # what a page may send in place of the documented form counts nothing
         ("frames", "not json"),
@@ -1151,7 +1156,7 @@ def test_behaviour_sums_the_events_of_each_completed_assignment(
     )
     log(engine, still_open, ("play", {"frame": 0}), ("back", {}))
     log(engine, None, ("config_change", {"setting": "blind"}), ("play", {}))
-    assert {"play", "pause", "mode", "back", "frames"} <= set(EVENT_TYPES)
+    assert {"play", "pause", "mode", "back", "frames", "centre"} <= set(EVENT_TYPES)
 
     export_run(run)
     rows = read_csv(run / "export" / "behaviour.csv").to_dict("records")
@@ -1161,11 +1166,12 @@ def test_behaviour_sums_the_events_of_each_completed_assignment(
             "subject_uid": uids[0],
             "rater": "local",
             "ms_on_subject": "20500",
-            "n_frames_viewed": "6",
+            "n_frames_viewed": "9",
             "n_plays": "3",
             "n_pauses": "2",
             "n_mode_switches": "2",
             "n_back": "1",
+            "n_centres": "2",
             "n_skips": "0",
             "ms_skipped_visits": "0",
             "ms_revised_visits": "0",
@@ -1180,6 +1186,7 @@ def test_behaviour_sums_the_events_of_each_completed_assignment(
             "n_pauses": "0",
             "n_mode_switches": "0",
             "n_back": "0",
+            "n_centres": "0",
             "n_skips": "0",
             "ms_skipped_visits": "0",
             "ms_revised_visits": "0",

@@ -33,6 +33,19 @@ What is entered for the open subject (values, note, marks) is kept in the browse
 
 Playback uses the WebP tile stack and the frame tables in `render.json`, preloaded for the current subject and prefetched for the next two, so moving between subjects is instant. Video is used only in the gallery.
 
+## A click centres the views (Tomas, 2026-11-29)
+
+> "in the surface viewer, i think it would be good if a click in the brain viewer would center all three views on the clicked point. this is default behavior in many viewers and we should replicate this."
+
+Decision D54. A click on a tile, on the rating screen and on the review screen alike:
+
+- pauses playback and shows in every panel its slice through the clicked point: the panel clicked keeps its slice, the other two go to the tile nearest the point along their slice axis (`viewer.slicesThrough`, the rule of `geometry.nearest_slice`). The crosshairs are drawn where the three shown planes cross, as always, so on the panel clicked they cross within one slice of the point. The frame label says `at the click`, and its tooltip names the frame of the sweep nearest those slices.
+- is a navigation of its own: the three slices it shows are in general no frame of either frame table, since the synchronized sweep is one path through the box and the sweep of one panel at a time holds the other two at the centre. Space plays the sweep on from the frame of the present mode nearest the slices of the click (the rule `nearestFrame` that a change of mode uses), `←` and `→` step from that frame, the slider and `m` leave the slices of the click as well, and a new subject starts on its first frame.
+- with a mark class active, also places a mark there, so the mark is seen at once in the other two panels at the slice nearest it; a click on an existing mark selects it and centres the views on the mark itself. Without a class the hint says that the views are centred and how to choose a class.
+- At 2x zoom, the other two panels are moved so that the point lies in their middle, as far as the tile allows (the centre of a zoomed view stays between a quarter and three quarters of the tile), and the panel clicked stays where it is, so that the anatomy under the pointer does not move. Zooming in later centres every panel on the point clicked last; before any click the zoom is centred on the box, as before.
+
+What it costs, and what was not done. A mark placed on the slices of a click has no frame and no mode (`marks.frame` and `marks.mode` null): the server checks a frame against its slice only when both are given, and no frame of a table shows those slices. The arrow keys stay frame steps of the sweep; moving the slice of one panel on its own (as Page Up and Page Down do in Freeview) is not offered. Nothing of the subject is shown that was not shown before: the click only chooses among the tiles of the render, so the blindness of D6 holds.
+
 ## From subject to subject: submit, skip, back
 
 `Enter` stores the rating and shows the next subject. It needs a value for every criterion, or `u` (unratable). A rater who cannot or will not rate the subject on screen now presses `k` (the button `k skip`, next to the back button):
@@ -48,7 +61,7 @@ When `Enter` or the submit button is refused, the reason appears in a box direct
 
 ## The tour of the screen
 
-A rater who sees the rating screen for the first time gets a tour of five steps. Each is a short text beside the part of the screen it is about, with that part lit and the rest dimmed: the three panels (the sweep, pause, stepping, hiding the contours); the rating bar (every row needs a value, the keys are on the buttons); marks (click on an error, the mark goes to the active row); moving on (`Enter`, `k`, `Backspace`); help (`?`, and `t` for the tour).
+A rater who sees the rating screen for the first time gets a tour of five steps. Each is a short text beside the part of the screen it is about, with that part lit and the rest dimmed: the three panels (the sweep, pause, stepping, hiding the contours, a click that centres them); the rating bar (every row needs a value, the keys are on the buttons); marks (click on an error, the mark goes to the active row and the views centre on it); moving on (`Enter`, `k`, `Backspace`); help (`?`, and `t` for the tour).
 
 - It opens by itself once per rater and browser (a flag in local storage under the rater's name; where the browser allows no storage, once per load of the page), and again with `t` or from the help screen.
 - `Enter` or `→` shows the next step, `←` the one before, `Esc`, `t` or the close button ends it; `Enter` on the last step ends it too.
@@ -63,10 +76,10 @@ Raters click on errors in any panel to mark where they are. A rating says that a
 
 Interaction:
 
-- A mark always belongs to a class: A (sinus and falx), B (tentorium and transverse sinus), C (white surface), or X (other). The active class is shown in the cursor and set with `a`, `b`, `c`, `x`. Rating a criterion as minor or major also makes that class active, so the usual flow is: press `3` (A major), click on the error. No class is active when a subject opens: a click then pauses playback and places nothing, and the page names the keys that choose a class. A default class would turn every stray click into a mark. The active class is reset with every subject.
-- Clicking pauses playback, then places a marker at the clicked point on the current frame.
-- A mark is a 3D point, so it appears in all three panels whenever their current slices pass within 3 mm of it, drawn with opacity falling off with distance. A click in the sagittal panel thus shows up in the coronal and axial panels as they sweep past, which lets the rater confirm a mark from a second view.
-- Clicking an existing marker selects it; `Delete` removes it; `Ctrl/Cmd+Z` undoes the last mark. `h` hides all marks temporarily.
+- A mark always belongs to a class: A (sinus and falx), B (tentorium and transverse sinus), C (white surface), or X (other). The active class is shown in the cursor and set with `a`, `b`, `c`, `x`. Rating a criterion as minor or major also makes that class active, so the usual flow is: press `3` (A major), click on the error. No class is active when a subject opens: a click then pauses playback, centres the views and places nothing, and the page names the keys that choose a class. A default class would turn every stray click into a mark. The active class is reset with every subject.
+- Clicking pauses playback, places a marker at the clicked point on the tile that was clicked, and centres the three views on it (above, "A click centres the views").
+- A mark is a 3D point, so it appears in all three panels whenever their current slices pass within 3 mm of it, drawn with opacity falling off with distance. A click in the sagittal panel thus shows up at once in the coronal and axial panels, which the click moved to the slices nearest it, and again as they sweep past, which lets the rater confirm a mark from a second view.
+- Clicking an existing marker selects it and centres the views on it; `Delete` removes it; `Ctrl/Cmd+Z` undoes the last mark. `h` hides all marks temporarily.
 - Extent is marked with several points, not a brush. The protocol asks for the centre and both ends of an affected stretch.
 - Marks are drawn client-side as an SVG layer over the frame image, so they cost nothing to render and stay sharp under zoom.
 
@@ -91,11 +104,11 @@ Every action has a key, so a rater never has to use the mouse.
 | Shift + ← / → | jump 10 frames |
 | [ / ] | slower / faster playback |
 | m | toggle synchronized vs one-at-a-time mode |
-| z | toggle zoom (2×, centred on the box) |
+| z | toggle zoom (2×, centred on the point clicked last, or on the box before a click) |
 | 1 2 3 | superior sagittal sinus / falx criterion: none, minor, major |
 | 4 5 6 | tentorium / transverse sinus criterion: none, minor, major |
 | 7 8 9 | white surface criterion: none, minor, major |
-| click | place a mark of the active class at the clicked point (pauses playback) |
+| click | centre the three views on the clicked point (pauses playback; Space plays on from the frame nearest it); with a mark class active, also place a mark there |
 | a b c x | set active mark class: A sinus/falx, B tentorium, C white surface, X other |
 | Delete | remove the selected mark |
 | Ctrl/Cmd + Z | undo last mark |
@@ -141,7 +154,7 @@ For the team lead: completed ratings by rater and per day; median seconds per su
 
 ## Event logging
 
-Every rating stores rater, subject, criterion values, protocol version, app version, client timestamp, server timestamp, and time on subject. Interaction events are logged per subject: frames viewed, play and pause, mode switches, zoom, back-navigation, the tour. This answers a question the paper can use: how long careful looking actually takes, and whether raters who scrub more catch more.
+Every rating stores rater, subject, criterion values, protocol version, app version, client timestamp, server timestamp, and time on subject. Interaction events are logged per subject: frames viewed, play and pause, mode switches, zoom, the clicks that centred the views (`centre`, with the panel and the three slices), back-navigation, the tour. The slices of a click are logged among the frames viewed, under the mode `free`, as a visit `[[sagittal, coronal, axial], ms]`; `behaviour.n_frames_viewed` counts each distinct such picture once beside the frames of the two tables, and `behaviour.n_centres` counts the clicks. This answers a question the paper can use: how long careful looking actually takes, and whether raters who scrub more catch more.
 
 Skips are recorded twice. The assignment carries the time of its latest skip and the number of its skips (`skipped_at`, `skip_count`). And each skip is an event of type `skip`, written by the server when it takes the skip and never accepted from a page: its `ts` is the client's time of the skip, and its payload holds the server's time, the number of the skip for that assignment, and the time the subject was on a visible page in the visit that ended with the skip. A request that arrives twice is recorded once.
 
@@ -163,7 +176,7 @@ The tables are the SQLModel classes of `app/models.py`. Timestamps that the serv
 - `assignments(assignment_id, rater_id, subject_uid, kind[calibration|main|repeat|adjudication], seq, render_key, assigned_at, completed_at, consensus_served_at, skipped_at, skip_count)`, unique on `(rater_id, seq)`. `seq` numbers a rater's assignments from 1. `render_key` is `renders.render_key` of the render that was shown (`rendering.md`), so a rating stays with the tiles it was made on. `consensus_served_at` is for calibration: once the rater has seen the consensus, the rating is final. `skipped_at` is the server's time of the latest skip (null for an assignment that was never skipped) and `skip_count` the number of skips (0 by default). The two columns were added without a new schema version, because no `app.sqlite` existed outside tests when they were.
 - `submissions(submission_id, assignment_id, revision, current, unratable_reason, other, note, protocol_version, protocol_sha256, calibration_sha256, app_version, client_ts, server_ts, ms_on_subject)`, unique on `(assignment_id, revision)`: one row per press of `Enter`. A revision (`Backspace`, then `Enter`) is a new row with the next `revision`; `current` moves to it, and the marks of the superseded submission get `deleted_ts`. Nothing is overwritten. A unique index (`ux_submissions_current`, on `assignment_id` where `current = 1`) lets an assignment have at most one current submission.
 - `ratings(rating_id, submission_id, assignment_id, criterion[A|B|C], value)`, unique on `(submission_id, criterion)`. An unratable submission has no rating rows. The view `ratings_flat` gives, for current submissions, the columns this table was first described with: `rating_id, assignment_id, criterion, value, note, protocol_version, app_version, client_ts, server_ts, ms_on_subject`.
-- `marks(mark_id, submission_id, assignment_id, class[A|B|C|X], panel[sagittal|coronal|axial], slice, frame, mode[sync|seq], px, py, vox_i, vox_j, vox_k, tkr_x, tkr_y, tkr_z, ras_x, ras_y, ras_z, hemi[lh|rh], pial_vertex, pial_dist_mm, white_vertex, white_dist_mm, fsavg6_vertex, vertex_surface[pial|white], box_dist_mm, created_ts, deleted_ts)`. `slice` is the position in the panel's slice list of the tile that was clicked, which is what the geometry needs; `frame` and `mode` are the playback context of the click and may be null. `vox_*` are continuous voxel coordinates. `vertex_surface` says whose vertex `fsavg6_vertex` is the counterpart of, and `box_dist_mm` is the distance from the mark to the view box (0 inside).
+- `marks(mark_id, submission_id, assignment_id, class[A|B|C|X], panel[sagittal|coronal|axial], slice, frame, mode[sync|seq], px, py, vox_i, vox_j, vox_k, tkr_x, tkr_y, tkr_z, ras_x, ras_y, ras_z, hemi[lh|rh], pial_vertex, pial_dist_mm, white_vertex, white_dist_mm, fsavg6_vertex, vertex_surface[pial|white], box_dist_mm, created_ts, deleted_ts)`. `slice` is the position in the panel's slice list of the tile that was clicked, which is what the geometry needs; `frame` and `mode` are the playback context of the click and may be null; both are null for a click made while the views show the slices of an earlier click (D54). `vox_*` are continuous voxel coordinates. `vertex_surface` says whose vertex `fsavg6_vertex` is the counterpart of, and `box_dist_mm` is the distance from the mark to the view box (0 inside).
 - `events(event_id, assignment_id, ts, type, payload_json)`; `assignment_id` is null for an event of the run, such as a changed setting. An event of type `skip` is written by the server (see Event logging). `payload_json` is JSON: a payload with a NaN or an infinity, which Python's parser takes from a request body and JSON has no text for, is refused with the batch it came in.
 - `final_labels(subject_uid, criterion[A|B|C|unratable], value, method[consensus|adjudicated|single])`, key `(subject_uid, criterion)`. In the row of criterion `unratable`, `value` is the position of the reason in a list that the database keeps with the labels (`app_meta.unratable_reasons`, below), so the label means what it was written as whatever `protocol.yaml` holds when it is read. With one rater each submission rewrites the subject's rows (method `single`). With several, the rows come from `surfcensus finalize`; a later submission removes the `single` rows and the stale `consensus` rows of its subject until `finalize` runs again. A skipped subject has no label from the rater who skipped it.
 - `final_marks(final_mark_id, subject_uid, class[A|B|C|X], tkr_x, tkr_y, tkr_z, hemi, pial_vertex, fsavg6_vertex, source_mark_ids)`; `source_mark_ids` is a JSON array. A mark of class A, B or C is a final mark only when the final label of that criterion is not none, from one rating as in a consensus: a rater can rate a criterion minor, mark it and then rate it none, and that mark stays in `marks` and is no final mark. Marks of class X always are.

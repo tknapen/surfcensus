@@ -36,13 +36,17 @@ export function keyboardRows(protocol) {
     [["Shift + ←", "Shift + →"], "jump 10 frames"],
     [["[", "]"], "slower / faster playback"],
     [["m"], "synchronized or one plane at a time"],
-    [["z"], "zoom 2x, centred on the box"],
+    [["z"], "zoom 2x, centred on the point clicked last (on the box before a click)"],
   ];
   for (const criterion of protocol.criteria) {
     rows.push([criterion.keys, `${criterion.id}, ${criterion.label}: ${labels}`]);
   }
   rows.push(
-    [["click"], "place a mark of the active class (pauses playback); click a mark to select it"],
+    [
+      ["click"],
+      "centre the three views on the point (pauses; Space plays on from the nearest frame); " +
+        "with a mark class active, also place a mark there; click a mark to select it",
+    ],
     [
       [...protocol.criteria.map((criterion) => criterion.mark_key), protocol.other_mark_key],
       `active mark class: ${protocol.criteria

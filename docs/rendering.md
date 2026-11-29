@@ -9,7 +9,7 @@ Two playback modes, selected in the app:
 - synchronized: all three planes advance together, phase-locked across their ranges;
 - one at a time: sagittal sweeps while the other two hold at the box centre, then coronal, then axial.
 
-The rater can pause and scrub frame by frame. Scrubbing is the main way experienced raters work, so the renderer produces individual slice tiles as well as a video. The rater can also hide the contours to see the tissue under the line (decision D11).
+The rater can pause and scrub frame by frame, and a click on a panel shows the slices through the clicked point in all three (decision D54). Scrubbing is the main way experienced raters work, so the renderer produces individual slice tiles as well as a video. The rater can also hide the contours to see the tissue under the line (decision D11).
 
 ## Relation to the original gist
 

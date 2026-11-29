@@ -227,15 +227,27 @@ class Rater:
     def stage(self, panel: str) -> dict[str, float]:
         return self.page.locator(f".panel[data-panel='{panel}'] .stage").bounding_box()
 
-    def click_tile(
-        self, panel: str, px: float, py: float, *, tile: int = 320, zoom: int = 1
-    ) -> None:
-        """Click where the tile pixel (px, py) of a panel is on screen."""
-        box = self.stage(panel)
-        scale = zoom * box["width"] / tile
-        x = box["x"] + box["width"] / 2 + (px - tile / 2) * scale
-        y = box["y"] + box["height"] / 2 + (py - tile / 2) * scale
+    def tile_box(self, panel: str) -> dict[str, float]:
+        """Where the tile of a panel is on screen, zoomed and moved as it is shown: larger
+        than the stage at 2x."""
+        return self.page.locator(f".panel[data-panel='{panel}'] .zoomable").bounding_box()
+
+    def click_tile(self, panel: str, px: float, py: float, *, tile: int = 320) -> None:
+        """Click where the tile pixel (px, py) of a panel is on screen, at any zoom."""
+        box = self.tile_box(panel)
+        x = box["x"] + px * box["width"] / tile
+        y = box["y"] + py * box["height"] / tile
+        stage = self.stage(panel)
+        assert stage["x"] <= x <= stage["x"] + stage["width"], "the point is not on screen"
+        assert stage["y"] <= y <= stage["y"] + stage["height"], "the point is not on screen"
         self.page.mouse.click(x, y)
+
+    def slices(self) -> list[int]:
+        """The slice each panel shows, [sagittal, coronal, axial]."""
+        return [
+            int(self.page.get_attribute(f".panel[data-panel='{name}']", "data-slice"))
+            for name in PANEL_ORDER
+        ]
 
     def screen_pixel(self, *, tile: int = 320) -> float:
         """The width of a screen pixel in tile pixels. The browser reports a click at a whole
@@ -892,25 +904,29 @@ def test_a_click_puts_a_mark_where_it_was_clicked(
     rater = Rater(page, server).open().ready()
     info = info_of(state)
     assert rater.viewer["playing"] == "true"
-    # without a class a click pauses and places nothing
+    # without a class a click pauses, centres the views and places nothing
     rater.click_tile("coronal", 100, 100)
-    assert rater.viewer["playing"] == "false"
-    assert rater.marks("coronal") == [] and "Choose what to mark first" in rater.hint
+    assert rater.viewer["playing"] == "false" and rater.viewer["free"] == "true"
+    assert rater.marks("coronal") == [] and "choose what to mark first" in rater.hint
     rater.press(" ")
     rater.page.wait_for_function("document.getElementById('viewer').dataset.frame >= 6")
     rater.press("3")
     # a click on a playing subject pauses it and marks the frame that was showing
+    shown: list[list[int] | None] = [None]
     rater.click_tile("sagittal", 131.5, 88.25)
     assert rater.viewer["playing"] == "false"
-    frame = rater.frame
-    slices = info.modes["sync"].frames[frame]
     rater.press("5")
+    # the views are on the slices of that click now: no frame of a table
+    shown.append(rater.slices())
     rater.click_tile("coronal", 250.0, 40.5)
     rater.press("x")
+    shown.append(rater.slices())
     rater.click_tile("axial", 12.25, 300.0)
-    # 2x zoom: the tile pixel under a click is still the one that is stored
+    # 2x zoom, around the point clicked last: the tile pixel under a click is still the one
+    # that is stored
     rater.press("c", "z")
-    rater.click_tile("axial", 200.5, 170.25, zoom=2)
+    shown.append(rater.slices())
+    rater.click_tile("axial", 100.5, 250.25)
     rater.press("z")
     # the edge of a tile is still on the tile
     rater.press("a")
@@ -925,19 +941,195 @@ def test_a_click_puts_a_mark_where_it_was_clicked(
         ("n1", "A", "sagittal", 131.5, 88.25),
         ("n2", "B", "coronal", 250.0, 40.5),
         ("n3", "X", "axial", 12.25, 300.0),
-        ("n4", "C", "axial", 200.5, 170.25),
+        ("n4", "C", "axial", 100.5, 250.25),
     ]
-    for mark, (client_id, mark_class, panel, px, py) in zip(marks[:4], wanted, strict=True):
+    for position, (mark, (client_id, mark_class, panel, px, py)) in enumerate(
+        zip(marks[:4], wanted, strict=True)
+    ):
         assert (mark.client_id, mark.mark_class, mark.panel) == (client_id, mark_class, panel)
         assert mark.px == pytest.approx(px, abs=tolerance) and mark.py == pytest.approx(
             py, abs=tolerance
         )
-        assert mark.slice == slices[PANEL_ORDER.index(panel)]
-        assert (mark.frame, mark.mode) == (frame, "sync") and mark.ts is not None
+        on = shown[position] or list(info.modes["sync"].frames[marks[0].frame or 0])
+        assert mark.slice == on[PANEL_ORDER.index(panel)]
+        assert mark.ts is not None
+    # the first was placed on a frame of the sweep, the others on the slices of a click
+    assert marks[0].mode == "sync" and marks[0].frame is not None
+    assert all((mark.frame, mark.mode) == (None, None) for mark in marks[1:])
     edge = marks[4]
     assert 0 <= edge.px <= 2 * tolerance and 320 - 2 * tolerance <= edge.py <= 320
     assert state.ratings[0].values == {"A": 2, "B": 1, "C": 0}
     page.close()
+
+
+def _possible(
+    info: RenderInfo, panel: str, slice_pos: int, px: float, py: float, near: float
+) -> set[tuple[int, ...]]:
+    """The slices through the points of a tile within `near` tile pixels of (px, py),
+    [sagittal, coronal, axial], computed with the renderer's geometry: a click is taken at
+    the middle of a screen pixel, so it lies that far from where a test aims at most."""
+    found = set()
+    for dx in (-near, 0.0, near):
+        for dy in (-near, 0.0, near):
+            vox = geometry.pixel_to_voxel(info.panels[panel], slice_pos, px + dx, py + dy)
+            found.add(
+                tuple(
+                    geometry.nearest_slice(
+                        info.panels[name], float(vox[info.panels[name].slice_voxel_axis])
+                    )
+                    for name in PANEL_ORDER
+                )
+            )
+    return found
+
+
+def _clear_point(
+    info: RenderInfo,
+    panel: str,
+    slice_pos: int,
+    near: float,
+    candidates: list[tuple[float, float]] | None = None,
+) -> tuple[float, float, list[int]]:
+    """The first point of a tile whose slices do not change within `near` tile pixels, with
+    those slices."""
+    if candidates is None:
+        candidates = [(40.5 + 9.0 * k, 50.5 + 7.0 * k) for k in range(24)]
+    for px, py in candidates:
+        found = _possible(info, panel, slice_pos, px, py, near)
+        if len(found) == 1:
+            return px, py, list(found.pop())
+    raise AssertionError("no point clear of the middle between two slices")
+
+
+def test_a_click_shows_the_slices_through_its_point_in_all_three_panels(
+    rater: Rater, state: MockState
+) -> None:
+    """Tomas, 2026-11-29: a click centres all three views on the clicked point, as most
+    viewers do. The panel clicked keeps its slice, the other two go to the slices through the
+    point, playback pauses, and the crosshairs cross there. A step, and playing, go on from
+    the frame of the sweep nearest those slices."""
+    rater.open().ready()
+    info = info_of(state)
+    near = rater.screen_pixel()
+    rater.page.wait_for_function("document.getElementById('viewer').dataset.frame >= 3")
+    rater.click_tile("coronal", 210.5, 90.5)
+    assert rater.viewer["playing"] == "false" and rater.viewer["free"] == "true"
+    shown = rater.slices()
+    assert tuple(shown) in _possible(info, "coronal", shown[1], 210.5, 90.5, near)
+    assert rater.page.inner_text("#frame-label") == "at the click"
+    # paused now: a point whose slices are clear, on the coronal tile shown
+    px, py, wanted = _clear_point(info, "coronal", shown[1], near)
+    rater.click_tile("coronal", px, py)
+    assert wanted[1] == shown[1] and rater.slices() == wanted
+    # the crosshairs are where the planes of the other two panels cross the one clicked
+    cross = geometry.crosshair_pixels(info.panels, tuple(wanted))
+    for name in PANEL_ORDER:
+        vertical = float(
+            rater.page.get_attribute(f".panel[data-panel='{name}'] .crosshair-v", "x1")
+        )
+        horizontal = float(
+            rater.page.get_attribute(f".panel[data-panel='{name}'] .crosshair-h", "y1")
+        )
+        assert vertical == np.floor(cross[name][0] + 1e-6) + 0.5
+        assert horizontal == np.floor(cross[name][1] + 1e-6) + 0.5
+    # on the panel clicked they lie within one slice of the point
+    step = 1.0 / abs(info.panels["coronal"].pix2vox[0][0])
+    assert abs(cross["coronal"][0] - px) <= step and abs(cross["coronal"][1] - py) <= step
+    # a click on another panel moves the coronal one
+    px, py, wanted = _clear_point(info, "axial", wanted[2], near)
+    rater.click_tile("axial", px, py)
+    assert rater.slices() == wanted
+    # a step goes on from the frame of the sweep nearest the slices of the click
+    sync = np.array([list(frame) for frame in info.modes["sync"].frames])
+    nearest = int(np.argmin(np.abs(sync - np.array(wanted)).sum(axis=1)))
+    rater.press("ArrowRight")
+    assert rater.viewer["free"] == "false" and rater.frame == (nearest + 1) % len(sync)
+    assert rater.slices() == list(sync[(nearest + 1) % len(sync)])
+    assert rater.page.inner_text("#frame-label").startswith("frame ")
+    # and so does playing
+    rater.click_tile("sagittal", 150.5, 170.5)
+    assert rater.viewer["free"] == "true"
+    rater.press(" ")
+    assert rater.viewer["free"] == "false" and rater.viewer["playing"] == "true"
+
+
+def test_a_click_is_logged_and_its_slices_are_frames_of_the_mode_free(
+    rater: Rater, state: MockState
+) -> None:
+    rater.open().paused()
+    info = info_of(state)
+    px, py, wanted = _clear_point(info, "sagittal", rater.slices()[0], rater.screen_pixel())
+    rater.click_tile("sagittal", px, py)
+    assert rater.slices() == wanted
+    rater.page.wait_for_timeout(150)
+    rater.press("1", "4", "7", "Enter")
+    rater.ready(1)
+    centres = rater.events_of("centre")
+    assert centres == [{"panel": "sagittal", "slices": wanted}]
+    free = [payload for payload in rater.events_of("frames") if payload["mode"] == "free"]
+    assert [visit[0] for payload in free for visit in payload["visits"]] == [wanted]
+    assert all(visit[1] >= 100 for payload in free for visit in payload["visits"])
+
+
+def test_zoomed_a_click_centres_the_other_panels_and_leaves_the_one_clicked(
+    rater: Rater, state: MockState
+) -> None:
+    """At 2x the panels are zoomed around the box at first. A click centres the other two on
+    the point, as far as the tile allows, and leaves the panel clicked where it was, so that
+    what is under the pointer does not move. Zoomed out and in again, every panel is centred
+    on it."""
+    rater.open().paused()
+    info = info_of(state)
+    rater.press("z")
+    before = rater.tile_box("coronal")
+    slice_pos = rater.slices()[1]
+    rater.click_tile("coronal", 200.5, 150.5)
+    assert rater.tile_box("coronal") == pytest.approx(before)
+    vox = geometry.pixel_to_voxel(info.panels["coronal"], slice_pos, 200.5, 150.5)
+
+    def centred(name: str) -> None:
+        panel = info.panels[name]
+        px, py, _ = geometry.voxel_to_pixel(panel, vox)
+        box, stage = rater.tile_box(name), rater.stage(name)
+        for point, side, low, length in (
+            (float(px), panel.width, box["x"], stage["width"]),
+            (float(py), panel.height, box["y"], stage["height"]),
+        ):
+            on_screen = low + point * 2 * length / side
+            middle = (stage["x"] if low is box["x"] else stage["y"]) + length / 2
+            fraction = min(0.75, max(0.25, point / side))
+            # in the middle of the stage, or off it by what the edge of the tile takes
+            assert on_screen == pytest.approx(
+                middle + (point / side - fraction) * 2 * length, abs=1.0
+            )
+
+    centred("sagittal")
+    centred("axial")
+    rater.press("z", "z")
+    centred("coronal")
+    centred("sagittal")
+    assert rater.viewer["zoom"] == "2"
+
+
+def test_a_click_on_a_mark_selects_it_and_centres_the_views_on_the_mark(rater: Rater) -> None:
+    rater.open().paused()
+    rater.seek(30)
+    rater.press("b")
+    rater.click_tile("coronal", 111.0, 222.0)
+    rater.press("a")
+    rater.click_tile("coronal", 200.0, 100.0)
+    assert rater.counts() == {"A": 1, "B": 1, "C": 0, "X": 0}
+    # the coronal panel kept its slice, so n1 is shown on its own tile; a click on it
+    # selects it and centres the other two panels on it
+    on = [mark for mark in rater.marks("coronal") if mark["id"] == "n1"]
+    assert on and on[0]["own"]
+    rater.click_tile("coronal", on[0]["px"], on[0]["py"])
+    assert rater.counts() == {"A": 1, "B": 1, "C": 0, "X": 0}
+    for name in PANEL_ORDER:
+        found = {mark["id"]: mark for mark in rater.marks(name)}
+        assert "n1" in found and found["n1"]["chosen"]
+        # each panel is on its slice nearest the mark
+        assert found["n1"]["distance"] <= 0.5 + 1e-6
 
 
 def test_a_mark_is_drawn_at_its_point_in_its_class_and_the_last_one_is_selected(
@@ -1033,6 +1225,8 @@ def test_the_distance_a_mark_shows_within_is_the_setting_of_the_session(
     rater.seek(30)
     rater.press("a")
     rater.click_tile("sagittal", 171.0, 141.0)
+    # the click centred the views; the sweep from the frame it was placed on
+    rater.seek(30)
     shown = 0
     for _ in range(8):
         distances = [mark["distance"] for mark in rater.marks("sagittal")]
@@ -1388,7 +1582,8 @@ def test_backspace_goes_back_to_the_last_subject_with_its_values_and_marks(
     rater.press("3")
     rater.click_tile("sagittal", 120.5, 130.25)
     rater.press("5")
-    rater.click_tile("coronal", 60.0, 200.0)
+    # on the same tile: a click leaves the slice of the panel clicked as it is
+    rater.click_tile("sagittal", 60.0, 200.0)
     rater.press("7", "n")
     rater.page.keyboard.type("first look")
     rater.press("Escape", "Enter")
@@ -1421,9 +1616,10 @@ def test_backspace_goes_back_to_the_last_subject_with_its_values_and_marks(
     )
     # revise: B is major after all, one more mark, one mark less
     rater.press("6")
-    rater.click_tile("coronal", 200.0, 100.0)
     rater.click_tile("sagittal", 120.5, 130.25)
-    rater.press("Delete", "Enter")
+    rater.press("Delete")
+    rater.click_tile("coronal", 200.0, 100.0)
+    rater.press("Enter")
     rater.wait_ratings(2)
     revision = state.ratings[1]
     assert revision.assignment_id == FIRST_ASSIGNMENT and revision.values == {
@@ -1675,7 +1871,9 @@ def test_what_the_rater_does_is_logged_and_posted_before_the_rating(
     rater.click_tile("sagittal", 100.0, 100.0)
     rater.click_tile("coronal", 100.0, 100.0)
     rater.press("Control+z")
-    rater.click_tile("sagittal", 100.0, 100.0)
+    # the coronal panel is on the slice through the first mark: a click on it selects it
+    first_mark = next(mark for mark in rater.marks("coronal") if mark["id"] == "n1")
+    rater.click_tile("coronal", first_mark["px"], first_mark["py"])
     rater.press("Delete", "?", "?", "ArrowRight", "ArrowRight", "1", "4", "7", "Enter")
     rater.ready(1)
     order = [path for _, path in state.requests if path in ("/api/events", "/api/rating")]
@@ -1816,6 +2014,20 @@ def test_the_review_page_lists_the_subjects_and_sorts_and_filters(
     )
     assert position == "sticky"
     assert rater.page.get_attribute("#export-link", "href") == "/api/export"
+    assert rater.console == []
+
+
+def test_a_click_on_the_review_screen_centres_its_views_too(rater: Rater, state: MockState) -> None:
+    _rate_first(rater)
+    rater.open("review")
+    rater.page.wait_for_selector("#review[data-state='open']")
+    rater.page.locator("#subjects tbody tr").first.click()
+    rater.ready(0)
+    info = info_of(state)
+    px, py, wanted = _clear_point(info, "axial", rater.slices()[2], rater.screen_pixel())
+    rater.click_tile("axial", px, py)
+    assert rater.viewer["free"] == "true"
+    assert rater.slices() == wanted
     assert rater.console == []
 
 

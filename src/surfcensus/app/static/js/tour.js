@@ -81,7 +81,7 @@ export function tourSteps(protocol, map) {
           stepKey(1),
           " move one slice. Hold ",
           key("hide_contours"),
-          " to hide the lines.",
+          " to hide the lines. A click shows the slices through that point in all three views.",
         ],
       ],
     },
@@ -102,7 +102,10 @@ export function tourSteps(protocol, map) {
       title: "Mark where the error is",
       targets: ["#criteria .class-cell"],
       text: [
-        ["Click on an error in any view to mark where it is."],
+        [
+          "Click on an error in any view to mark where it is; the three views then show the " +
+            "slices through the mark.",
+        ],
         [
           `The mark goes to the active row. Rating a row ${positive} makes it active; `,
           classKeys,

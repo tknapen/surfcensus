@@ -231,13 +231,16 @@ BEHAVIOUR_COLUMNS: tuple[str, ...] = (
     "n_pauses",
     "n_mode_switches",
     "n_back",
+    "n_centres",
     "n_skips",
     "ms_skipped_visits",
     "ms_revised_visits",
 )
 """``behaviour``: one row per completed assignment. The counts of events (``n_frames_viewed``
-to ``n_back``) are over every visit to the subject in that assignment. The time is in three
-columns, one per kind of visit, and their sum covers the same visits as the counts:
+to ``n_centres``) are over every visit to the subject in that assignment; ``n_centres`` counts
+the clicks that centred the panels on a point (events ``centre``), with or without a mark.
+The time is in three columns, one per kind of visit, and their sum covers the same visits as
+the counts:
 ``ms_on_subject`` is the time of the visit that ended with the current submission;
 ``ms_skipped_visits`` the time of the visits that ended with a skip, together (``n_skips``
 of them; missing where a skip event holds no time); ``ms_revised_visits`` the time of the
@@ -380,6 +383,7 @@ _COUNTED_EVENTS = {
     "pause": "n_pauses",
     "mode": "n_mode_switches",
     "back": "n_back",
+    "centre": "n_centres",
 }
 _EXPORT_FILE = re.compile(rf"(?:{'|'.join((*EXPORT_TABLES, *FUNC_TABLES))})\.(?:csv|parquet)")
 
@@ -887,9 +891,10 @@ def _final_marks(src: _Sources) -> pd.DataFrame:
 
 def _frames_viewed(payloads: Sequence[object]) -> int:
     """How many different frames the ``frames`` events of an assignment name, a frame of the
-    synchronized mode and the frame of that number of the other mode counted apart. A
-    payload is what a page sent: one that is not of the documented form counts nothing."""
-    seen: set[tuple[str, int]] = set()
+    synchronized mode and the frame of that number of the other mode counted apart, and the
+    slices of a click (mode ``"free"``, three slice numbers) each as one more. A payload is
+    what a page sent: one that is not of the documented form counts nothing."""
+    seen: set[tuple[str, int | tuple[int, int, int]]] = set()
     for text in payloads:
         try:
             payload = json.loads(text) if isinstance(text, str) else None
@@ -900,8 +905,18 @@ def _frames_viewed(payloads: Sequence[object]) -> int:
             continue
         mode = str(payload.get("mode"))
         for visit in visits:
-            if isinstance(visit, list) and visit and type(visit[0]) is int:
-                seen.add((mode, visit[0]))
+            if not (isinstance(visit, list) and visit):
+                continue
+            shown = visit[0]
+            if type(shown) is int:
+                seen.add((mode, shown))
+            elif (
+                mode == "free"
+                and isinstance(shown, list)
+                and len(shown) == 3
+                and all(type(value) is int for value in shown)
+            ):
+                seen.add((mode, (shown[0], shown[1], shown[2])))
     return len(seen)
 
 

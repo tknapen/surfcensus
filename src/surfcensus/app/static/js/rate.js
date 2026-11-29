@@ -6,7 +6,7 @@ import * as api from "./api.js";
 import { EventLog } from "./events.js";
 import { Help } from "./help.js";
 import { buildKeyMap, installKeys, keysFor } from "./keys.js";
-import { MarkLayer, MarkStore } from "./marks.js";
+import { MarkLayer, MarkStore, markPosition } from "./marks.js";
 import {
   RatingBar,
   ReasonPicker,
@@ -160,9 +160,10 @@ class RatePage {
     const session = this.session;
     const protocol = session.protocol;
     this.viewer = new Viewer(byId("viewer"), {
-      onFrame: (frame, mode) => {
-        // what is on screen under the tour is not being looked at
-        if (!this.tour.open) this.events.frame(mode, frame);
+      onFrame: (frame, mode, slices) => {
+        // what is on screen under the tour is not being looked at; the slices of a click are
+        // logged as they are, under the mode "free"
+        if (!this.tour.open) this.events.frame(mode, frame === null ? [...slices] : frame);
         this.layer.draw();
       },
       onState: (name, payload) => this.events.add(name, payload),
@@ -602,14 +603,18 @@ class RatePage {
     this.refusal.style.setProperty("--arrow", `${Math.max(16, Math.min(box.width - 16, at))}px`);
   }
 
+  // A click on a tile. The viewer then centres the three panels on the point, unless this
+  // returns false: nothing happens while the tour is open or no subject is on screen, and a
+  // click on a mark selects it and centres the panels on the mark itself.
   clicked(click) {
-    if (!this.assignment || this.busy || this.tour.open) return;
-    this.viewer.pause();
+    if (!this.assignment || this.busy || this.tour.open) return false;
     const hit = click.target.closest ? click.target.closest(".mark") : null;
     if (hit) {
       this.marks.select(hit.dataset.clientId);
+      const mark = this.marks.get(hit.dataset.clientId);
+      if (mark) this.viewer.centreOn(markPosition(this.viewer.render, mark).vox, click.panel);
       this.changed();
-      return;
+      return false;
     }
     if (!this.activeClass) {
       const keys = [
@@ -617,13 +622,15 @@ class RatePage {
         this.session.protocol.other_mark_key,
       ];
       this.notice =
-        `Choose what to mark first: ${keys.join(", ")}, ` + "or rate a criterion above none.";
+        "The views are centred on the click. To mark there, choose what to mark first: " +
+        `${keys.join(", ")}, or rate a criterion above none.`;
       this.refresh();
-      return;
+      return true;
     }
     const mark = this.marks.add(this.activeClass, click, new Date().toISOString());
     this.events.add("mark_add", { client_id: mark.client_id, class: mark.class });
     this.changed();
+    return true;
   }
 
   // An action of the keyboard map (keys.js), from a key or from a button. `down` is given

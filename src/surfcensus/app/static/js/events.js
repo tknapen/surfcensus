@@ -7,11 +7,26 @@ export const MAX_EVENTS_PER_CALL = 500;
 // A `frames` event holds at most this many visits, which keeps its payload under the
 // 16 kB that the server stores (a visit is at most about 16 characters).
 export const MAX_VISITS_PER_EVENT = 800;
+// A visit of the slices of a click is at most about 25 characters.
+export const MAX_FREE_VISITS_PER_EVENT = 500;
 const MAX_QUEUED = 5000;
 const FLUSH_MS = 5000;
 
+// Whether two visits are of one picture: a frame of a table (a number), or the slices of a
+// click ([sagittal, coronal, axial], under the mode "free").
+export function sameFrame(a, b) {
+  if (a === b) return true;
+  return (
+    Array.isArray(a) &&
+    Array.isArray(b) &&
+    a.length === b.length &&
+    a.every((value, position) => value === b[position])
+  );
+}
+
 // Which frame was on screen for how long: visits [frame, ms] in order, one list per stretch
-// in one playback mode.
+// in one playback mode. While the panels show the slices of a click the mode is "free" and
+// a visit is [[sagittal, coronal, axial], ms].
 export class FrameLog {
   constructor() {
     this.mode = null;
@@ -24,7 +39,7 @@ export class FrameLog {
     if (this.frame === null) return;
     const ms = Math.max(0, Math.round(now - this.since));
     const last = this.visits[this.visits.length - 1];
-    if (last && last[0] === this.frame) last[1] += ms;
+    if (last && sameFrame(last[0], this.frame)) last[1] += ms;
     else this.visits.push([this.frame, ms]);
     this.since = now;
   }
@@ -41,7 +56,10 @@ export class FrameLog {
   show(mode, frame, now) {
     let done = [];
     this.close(now);
-    if (mode !== this.mode || this.visits.length >= MAX_VISITS_PER_EVENT) done = this.take();
+    const full =
+      this.visits.length >=
+      (this.mode === "free" ? MAX_FREE_VISITS_PER_EVENT : MAX_VISITS_PER_EVENT);
+    if (mode !== this.mode || full) done = this.take();
     this.mode = mode;
     this.frame = frame;
     this.since = now;

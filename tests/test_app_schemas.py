@@ -603,7 +603,8 @@ def test_a_batch_of_events_has_its_limits() -> None:
     assert EventIn.model_validate({"ts": "t", "type": "load"}).payload == {}
     with pytest.raises(ValidationError, match="type"):
         EventIn.model_validate(event | {"type": ""})
-    assert "frames" in schemas.EVENT_TYPES and len(set(schemas.EVENT_TYPES)) == 16
+    assert "frames" in schemas.EVENT_TYPES and len(set(schemas.EVENT_TYPES)) == 17
+    assert "centre" in schemas.EVENT_TYPES
     assert {"tour_open", "tour_close"} <= set(schemas.EVENT_TYPES)
 
 

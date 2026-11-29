@@ -216,11 +216,17 @@ a.control {
 .zoomable {
   position: absolute;
   inset: 0;
-  transform-origin: 50% 50%;
+  transform-origin: 0 0;
 }
 
+/* 2x around the point (--zoom-x, --zoom-y) of the tile, as fractions: the box at first, the
+   point clicked last after a click (viewer.js, zoomCentre) */
 .viewer[data-zoom="2"] .zoomable {
-  transform: scale(2);
+  transform: translate(
+      calc((0.5 - 2 * var(--zoom-x, 0.5)) * 100%),
+      calc((0.5 - 2 * var(--zoom-y, 0.5)) * 100%)
+    )
+    scale(2);
 }
 
 .tile,

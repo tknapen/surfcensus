@@ -74,15 +74,19 @@ EVENT_TYPES: tuple[str, ...] = (
     "mark_add",
     "mark_delete",
     "mark_undo",
+    "centre",
     "help",
     "back",
     "tour_open",
     "tour_close",
 )
 """The interaction events a page logs. ``frames`` is run-length encoded:
-``{"mode": "sync", "visits": [[frame, ms], ...]}``. ``tour_open`` says how the tour of the
-rating screen was opened (``{"how": "first" | "key" | "help"}``) and ``tour_close`` how far
-it was read (``{"step": the last step shown, from 1, "steps": how many there are,
+``{"mode": "sync", "visits": [[frame, ms], ...]}``; while the panels show the slices of a
+click the mode is ``"free"`` and a visit is ``[[sagittal, coronal, axial], ms]``, the slice
+of each panel. ``centre`` is a click that centred the panels on a point (``{"panel": the
+panel clicked, "slices": [sagittal, coronal, axial]}``). ``tour_open`` says how the tour of
+the rating screen was opened (``{"how": "first" | "key" | "help"}``) and ``tour_close`` how
+far it was read (``{"step": the last step shown, from 1, "steps": how many there are,
 "finished": whether it was closed from the last one, "ms": how long it was open}``). An
 unknown type is stored as given."""
 SKIP_EVENT = "skip"

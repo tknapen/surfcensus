@@ -1042,6 +1042,62 @@ def test_coords_js_is_the_arithmetic_of_render_geometry(js_copy: Path, case: str
 
 @needs_node
 @pytest.mark.parametrize("case", sorted(GEOMETRIES))
+def test_a_click_shows_the_slices_through_its_point_and_zooms_around_it(
+    js_copy: Path, case: str
+) -> None:
+    """The slices a click centres the panels on are, per panel, the tile nearest the clicked
+    voxel along its slice axis (``geometry.nearest_slice``), so the panel clicked keeps its
+    own; zoomed 2x, a panel is centred on the point as far as a quarter of the tile from its
+    edge."""
+    panels, render, _ = geometry_case(case)
+    rng = np.random.default_rng(54)
+    points = []
+    for name in PANEL_ORDER:
+        panel = panels[name]
+        for _ in range(30):
+            points.append(
+                {
+                    "panel": name,
+                    "slice": int(rng.integers(len(panel.slices))),
+                    "px": float(rng.uniform(0, panel.width)),
+                    "py": float(rng.uniform(0, panel.height)),
+                }
+            )
+    out = run_js(
+        js_copy,
+        """
+        import { slicesThrough, zoomCentre } from "./js/viewer.js";
+        import { PANEL_ORDER, pixelToVoxel } from "./js/coords.js";
+        const render = input.render;
+        output(input.points.map((p) => {
+          const vox = pixelToVoxel(render.panels[p.panel], p.slice, p.px, p.py);
+          return {
+            slices: slicesThrough(render, vox),
+            zoom: PANEL_ORDER.map((name) => zoomCentre(render.panels[name], vox)),
+          };
+        }));
+        """,
+        {"render": render, "points": points},
+    )
+    for point, got in zip(points, out, strict=True):
+        vox = geometry.pixel_to_voxel(
+            panels[point["panel"]], point["slice"], point["px"], point["py"]
+        )
+        wanted = [
+            geometry.nearest_slice(panels[name], float(vox[panels[name].slice_voxel_axis]))
+            for name in PANEL_ORDER
+        ]
+        assert got["slices"] == wanted
+        assert got["slices"][PANEL_ORDER.index(point["panel"])] == point["slice"]
+        for name, (zx, zy) in zip(PANEL_ORDER, got["zoom"], strict=True):
+            panel = panels[name]
+            px, py, _ = geometry.voxel_to_pixel(panel, vox)
+            assert zx == pytest.approx(min(0.75, max(0.25, float(px) / panel.width)), abs=1e-12)
+            assert zy == pytest.approx(min(0.75, max(0.25, float(py) / panel.height)), abs=1e-12)
+
+
+@needs_node
+@pytest.mark.parametrize("case", sorted(GEOMETRIES))
 def test_the_crosshairs_are_those_of_the_composite_strip(js_copy: Path, case: str) -> None:
     panels, render, _ = geometry_case(case)
     out = run_js(
@@ -1651,6 +1707,49 @@ def test_frame_viewing_is_run_length_encoded_per_mode(js_copy: Path) -> None:
     # the largest payload a full event can have stays under what the server stores
     visits = [[345, 3_600_000]] * out["MAX_VISITS_PER_EVENT"]
     schemas.EventIn(ts="t", type="frames", payload={"mode": "sync", "visits": visits})
+
+
+@needs_node
+def test_the_slices_of_a_click_are_visits_of_the_mode_free(js_copy: Path) -> None:
+    out = run_js(
+        js_copy,
+        """
+        import { FrameLog, MAX_FREE_VISITS_PER_EVENT, sameFrame } from "./js/events.js";
+        const log = new FrameLog();
+        const done = [];
+        const take = (payloads) => done.push(...payloads);
+        take(log.show("sync", 4, 1000));
+        take(log.show("free", [10, 20, 30], 1100));   // a click
+        take(log.show("free", [10, 20, 30], 1150));   // drawn again (zoom): one visit
+        take(log.show("free", [10, 21, 30], 1400));   // another click
+        take(log.show("sync", 7, 1500));              // Space or a step
+        take(log.stop(1600));
+        const long = new FrameLog();
+        const full = [];
+        for (let n = 0; n <= MAX_FREE_VISITS_PER_EVENT + 5; n += 1) {
+          full.push(...long.show("free", [n % 999, 1, 2], n * 10));
+        }
+        output({
+          done,
+          full: full.map((payload) => payload.visits.length),
+          MAX_FREE_VISITS_PER_EVENT,
+          same: [
+            sameFrame(3, 3), sameFrame([1, 2, 3], [1, 2, 3]), sameFrame([1, 2, 3], [1, 2, 4]),
+            sameFrame(3, [3]), sameFrame([1, 2], [1, 2, 3]),
+          ],
+        });
+        """,
+    )
+    assert out["done"] == [
+        {"mode": "sync", "visits": [[4, 100]]},
+        {"mode": "free", "visits": [[[10, 20, 30], 300], [[10, 21, 30], 100]]},
+        {"mode": "sync", "visits": [[7, 100]]},
+    ]
+    assert out["full"] == [out["MAX_FREE_VISITS_PER_EVENT"]]
+    assert out["same"] == [True, True, False, False, False]
+    # the largest payload a full event can have stays under what the server stores
+    visits = [[[999, 999, 999], 3_600_000]] * out["MAX_FREE_VISITS_PER_EVENT"]
+    schemas.EventIn(ts="t", type="frames", payload={"mode": "free", "visits": visits})
 
 
 @needs_node

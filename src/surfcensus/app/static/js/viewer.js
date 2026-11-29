@@ -1,11 +1,23 @@
 // The three panels of one subject: per panel a grayscale tile and a contour tile, stacked,
 // under an SVG layer with the crosshairs (and the marks, drawn by marks.js) and the edge
 // letters. Plays both playback modes from the frame tables of the `render` object; scrub,
-// speed, 2x zoom, contours on and off. Loads every tile of the subject once and keeps the
-// image elements, so no tile is requested twice, and loads the tiles of the subjects that
-// come next ahead of time.
+// speed, 2x zoom, contours on and off. A click on a tile centres the three panels on the
+// point: each shows its slice through it, the playback pauses, and while zoomed the other
+// panels are zoomed around it. Loads every tile of the subject once and keeps the image
+// elements, so no tile is requested twice, and loads the tiles of the subjects that come
+// next ahead of time.
 
-import { PANEL_ORDER, clickToPixel, crosshairCell, crosshairPixels, tileUrl } from "./coords.js";
+import {
+  PANEL_ORDER,
+  clamp,
+  clickToPixel,
+  crosshairCell,
+  crosshairPixels,
+  nearestSlice,
+  pixelToVoxel,
+  tileUrl,
+  voxelToPixel,
+} from "./coords.js";
 
 export const SPEEDS = [0.25, 0.5, 1, 2, 4];
 export const DEFAULT_SPEED = 2; // position in SPEEDS
@@ -59,6 +71,26 @@ export function subjectTiles(tiles, nSlices, mediaBase, renderKey, first = null)
 export function pointerAt(coordinate) {
   return Number.isInteger(coordinate) ? coordinate + 0.5 : coordinate;
 }
+
+// The slices through a voxel: per panel [sagittal, coronal, axial] the position of the tile
+// nearest it along the panel's slice axis. The panel a click was made on keeps its slice,
+// since the point lies on it.
+export function slicesThrough(render, vox) {
+  return PANEL_ORDER.map((name) => {
+    const panel = render.panels[name];
+    return nearestSlice(panel, vox[panel.slice_voxel_axis]);
+  });
+}
+
+// Where a panel zoomed 2x is centred so that a voxel lies in the middle: [x, y] as fractions
+// of the tile, kept between a quarter and three quarters so that the view stays on the tile
+// (a point near the edge is then off the middle).
+export function zoomCentre(panel, vox) {
+  const [px, py] = voxelToPixel(panel, vox);
+  return [clamp(px / panel.width, 0.25, 0.75), clamp(py / panel.height, 0.25, 0.75)];
+}
+
+const NO_ZOOM_CENTRE = [0.5, 0.5];
 
 export function sliceCounts(render) {
   const counts = {};
@@ -135,8 +167,11 @@ function keyHint(key) {
 
 export class Viewer {
   // `root` is an empty element. Callbacks: onFrame(frame, mode, slices) after every change
-  // of what is shown; onState(name, value) for play, pause, mode, speed, zoom, contours;
-  // onClick({panel, slice, px, py, frame, mode, target}) for a click on a tile.
+  // of what is shown, with frame null and mode "free" while the panels show the slices of a
+  // click; onState(name, value) for play, pause, mode, speed, zoom, contours, centre;
+  // onClick({panel, slice, px, py, frame, mode, target}) for a click on a tile, before the
+  // panels are centred on it (frame and mode are null when a click was made on the slices of
+  // an earlier one), which returns false to keep the panels where they are.
   constructor(root, { onFrame = null, onState = null, onClick = null } = {}) {
     this.root = root;
     this.onFrame = onFrame;
@@ -146,6 +181,12 @@ export class Viewer {
     this.render = null;
     this.mode = "sync";
     this.frame = 0;
+    // the slices of a click, [sagittal, coronal, axial], shown in place of the frame; the
+    // frame is then the one of the table nearest them, where playing goes on
+    this.free = null;
+    // the voxel clicked last, and where each panel is centred when zoomed
+    this.focus = null;
+    this.zoomAt = {};
     this.playing = false;
     this.speed = DEFAULT_SPEED;
     this.zoomed = false;
@@ -290,7 +331,7 @@ export class Viewer {
   }
 
   get slices() {
-    return this.frames[this.frame];
+    return this.free ?? this.frames[this.frame];
   }
 
   slice(panelName) {
@@ -309,7 +350,10 @@ export class Viewer {
     this.renderKey = subject.render_key;
     this.mode = mode;
     this.frame = 0;
+    this.free = null;
+    this.focus = null;
     for (const name of PANEL_ORDER) {
+      this.zoomAt[name] = NO_ZOOM_CENTRE;
       const panel = this.render.panels[name];
       const parts = this.panels[name];
       parts.overlay.setAttribute("viewBox", `0 0 ${panel.width} ${panel.height}`);
@@ -393,16 +437,30 @@ export class Viewer {
       parts.horizontal.setAttribute("y1", String(y));
       parts.horizontal.setAttribute("y2", String(y));
       parts.figure.dataset.slice = String(slices[position]);
+      const [zx, zy] = this.zoomAt[name] ?? NO_ZOOM_CENTRE;
+      parts.zoomable.style.setProperty("--zoom-x", String(zx));
+      parts.zoomable.style.setProperty("--zoom-y", String(zy));
     });
     this.reflect();
-    if (this.onFrame) this.onFrame(this.frame, this.mode, slices);
+    if (this.onFrame) {
+      if (this.free) this.onFrame(null, "free", slices);
+      else this.onFrame(this.frame, this.mode, slices);
+    }
   }
 
   reflect() {
     const count = this.frames.length;
     this.slider.max = String(count - 1);
     this.slider.value = String(this.frame);
-    this.frameLabel.textContent = `frame ${this.frame + 1} / ${count}`;
+    if (this.free) {
+      this.frameLabel.textContent = "at the click";
+      this.frameLabel.title =
+        "The three views show the slices through the point clicked last. Space plays the " +
+        `sweep on from the frame nearest it (frame ${this.frame + 1} / ${count}).`;
+    } else {
+      this.frameLabel.textContent = `frame ${this.frame + 1} / ${count}`;
+      this.frameLabel.title = "";
+    }
     this.playButton.replaceChildren(keyHint("Space"), this.playing ? " pause" : " play");
     this.modeButton.replaceChildren(
       keyHint("m"),
@@ -414,6 +472,7 @@ export class Viewer {
     data.playing = String(this.playing);
     data.mode = this.mode;
     data.frame = String(this.frame);
+    data.free = String(Boolean(this.free));
     data.speed = String(SPEEDS[this.speed]);
     data.zoom = this.zoomed ? "2" : "1";
     data.contours = this.contoursHidden ? "hidden" : "shown";
@@ -422,10 +481,12 @@ export class Viewer {
   // --- playback -------------------------------------------------------------------------
 
   seek(frame) {
+    this.free = null;
     this.frame = wrapFrame(Math.round(frame), this.frames.length);
     this.draw();
   }
 
+  // From the slices of a click a step goes from the frame nearest them.
   step(by) {
     this.pause();
     this.seek(this.frame + by);
@@ -453,6 +514,11 @@ export class Viewer {
       return;
     }
     if (this.playing || !this.render) return;
+    if (this.free) {
+      // the sweep goes on from the frame nearest the slices of the click
+      this.free = null;
+      this.draw();
+    }
     this.playing = true;
     this.lastTick = null;
     this.reflect();
@@ -491,6 +557,7 @@ export class Viewer {
     const shown = this.slices;
     this.mode = this.mode === "sync" ? "seq" : "sync";
     this.frame = nearestFrame(this.frames, shown);
+    this.free = null;
     this.lastTick = null;
     if (this.onState) this.onState("mode", { mode: this.mode });
     this.draw();
@@ -505,8 +572,14 @@ export class Viewer {
     if (this.onState) this.onState("speed", { speed: SPEEDS[this.speed] });
   }
 
+  // Zooming in centres every panel on the point clicked last, if there is one.
   toggleZoom() {
     this.zoomed = !this.zoomed;
+    if (this.zoomed && this.focus && this.render) {
+      for (const name of PANEL_ORDER) {
+        this.zoomAt[name] = zoomCentre(this.render.panels[name], this.focus);
+      }
+    }
     if (this.onState) this.onState("zoom", { zoom: this.zoomed ? 2 : 1 });
     // what is drawn over the tiles keeps its size on screen
     this.draw();
@@ -521,8 +594,26 @@ export class Viewer {
 
   // --- clicks ---------------------------------------------------------------------------
 
+  // Show the slices through a voxel in all three panels, paused (a click, or a mark that was
+  // clicked). Zoomed, every panel is centred on the point but `from`, the panel that was
+  // clicked, which stays as it is so that what is under the pointer does not move.
+  centreOn(vox, from = null) {
+    if (!this.render) return;
+    this.pause();
+    this.free = slicesThrough(this.render, vox);
+    this.frame = nearestFrame(this.frames, this.free);
+    this.focus = vox;
+    if (this.zoomed) {
+      for (const name of PANEL_ORDER) {
+        if (name !== from) this.zoomAt[name] = zoomCentre(this.render.panels[name], vox);
+      }
+    }
+    if (this.onState) this.onState("centre", { panel: from, slices: [...this.free] });
+    this.draw();
+  }
+
   clicked(name, event) {
-    if (!this.render || !this.onClick) return;
+    if (!this.render) return;
     const panel = this.render.panels[name];
     // the box of the zoomed layer, so the arithmetic is the same at 1x and at 2x
     const box = this.panels[name].zoomable.getBoundingClientRect();
@@ -533,14 +624,18 @@ export class Viewer {
       box.width,
       box.height,
     );
-    this.onClick({
+    const slice = this.slice(name);
+    const click = {
       panel: name,
-      slice: this.slice(name),
+      slice,
       px,
       py,
-      frame: this.frame,
-      mode: this.mode,
+      // the slices of an earlier click are no frame of a table
+      frame: this.free ? null : this.frame,
+      mode: this.free ? null : this.mode,
       target: event.target,
-    });
+    };
+    if (this.onClick && this.onClick(click) === false) return;
+    this.centreOn(pixelToVoxel(panel, slice, px, py), name);
   }
 }
